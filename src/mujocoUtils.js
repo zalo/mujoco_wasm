@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { Reflector  } from './utils/Reflector.js';
-import { MuJoCoDemo } from './main.js';
+
+/** @typedef {import('./main.js').MuJoCoDemo} MuJoCoDemo */
 
 export async function reloadFunc() {
   // Delete the old scene and load the new scene
@@ -646,7 +647,7 @@ export function drawTendonsAndFlex(mujocoRoot, model, data) {
 /** Downloads the scenes/assets folder to MuJoCo's virtual filesystem
  * @param {mujoco} mujoco */
 export async function downloadExampleScenesFolder(mujoco) {
-  let allFiles = [
+  const allFiles = [
     "22_humanoids.xml",
     "adhesion.xml",
     "agility_cassie/assets/achilles-rod.obj",
@@ -700,22 +701,42 @@ export async function downloadExampleScenesFolder(mujoco) {
     "model_with_tendon.xml",
   ];
 
-  let requests = allFiles.map((url) => fetch("./assets/scenes/" + url));
-  let responses = await Promise.all(requests);
-  for (let i = 0; i < responses.length; i++) {
-      let split = allFiles[i].split("/");
-      let working = '/working/';
-      for (let f = 0; f < split.length - 1; f++) {
-          working += split[f];
-          if (!mujoco.FS.analyzePath(working).exists) { mujoco.FS.mkdir(working); }
-          working += "/";
+  const controller = new AbortController();
+  const contents = new Array(allFiles.length);
+  let nextFile = 0;
+  async function download() {
+    while (nextFile < allFiles.length && !controller.signal.aborted) {
+      const index = nextFile++;
+      const file = allFiles[index];
+      const url = "./assets/scenes/" + file;
+      const timeout = setTimeout(() => controller.abort(new Error(`Timed out downloading scene asset ${file}`)), 30_000);
+      try {
+        const response = await fetch(url, { signal: controller.signal });
+        if (!response.ok) {
+          throw new Error(`Could not download scene asset ${file}: HTTP ${response.status}`);
+        }
+        contents[index] = /\.(png|stl|skn)$/.test(file)
+          ? new Uint8Array(await response.arrayBuffer())
+          : await response.text();
+      } catch (error) {
+        controller.abort(error);
+        throw controller.signal.reason;
+      } finally {
+        clearTimeout(timeout);
       }
+    }
+  }
+  await Promise.all(Array.from({ length: 5 }, download));
 
-      if (allFiles[i].endsWith(".png") || allFiles[i].endsWith(".stl") || allFiles[i].endsWith(".skn")) {
-          mujoco.FS.writeFile("/working/" + allFiles[i], new Uint8Array(await responses[i].arrayBuffer()));
-      } else {
-          mujoco.FS.writeFile("/working/" + allFiles[i], await responses[i].text());
-      }
+  for (let i = 0; i < allFiles.length; i++) {
+    const file = allFiles[i];
+    const directories = file.split("/").slice(0, -1);
+    let working = '/working';
+    for (const directory of directories) {
+      working += '/' + directory;
+      if (!mujoco.FS.analyzePath(working).exists) { mujoco.FS.mkdir(working); }
+    }
+    mujoco.FS.writeFile("/working/" + file, contents[i]);
   }
 }
 

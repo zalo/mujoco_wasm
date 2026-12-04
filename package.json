@@ -8,7 +8,7 @@
   },
   "scripts": {
     "build": "esbuild ./src/main.js --bundle --sourcemap --format=esm --outdir=./build --platform=node",
-    "test": "node test_load.mjs"
+    "test": "node --test test_download.mjs && node test_load.mjs"
   },
   "repository": {
     "type": "git",
